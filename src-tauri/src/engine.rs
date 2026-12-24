@@ -110,6 +110,7 @@ fn run_writer(app: AppHandle, db: Arc<Db>, rx: Receiver<NewLap>) {
         if clean {
             queue_auto_upload(&app, id, lap.recorded_at);
         }
+        queue_auto_share(&app, s.id);
         let personal_best = clean && previous_best.is_none_or(|(_, t, _)| lap.lap_time < t);
         let has_map = db.track_map(&s.track).ok().flatten().is_some();
         if clean && (personal_best || !has_map) && s.track_length > 0.0 {
@@ -159,6 +160,23 @@ fn queue_auto_upload(app: &AppHandle, lap_id: i64, now: i64) {
             let _ = app.emit("lap-uploads-changed", lap_id);
         }
         Err(e) => eprintln!("failed to queue lap upload: {e}"),
+    }
+}
+
+/// Marks a new lap's session for friends when sharing every session is on. It
+/// goes out once the session is over.
+fn queue_auto_share(app: &AppHandle, session_id: i64) {
+    let state = app.state::<AppState>();
+    let settings = crate::online::settings(&state.config_path);
+    if !settings.enabled || !settings.friends_sessions {
+        return;
+    }
+    match state.db.queue_session_share(session_id) {
+        Ok(true) => {
+            let _ = app.emit(crate::sharing::EVENT, session_id);
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("failed to queue session share: {e}"),
     }
 }
 

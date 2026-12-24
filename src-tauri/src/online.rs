@@ -2,8 +2,10 @@
 //! Mulsanne API, and the lap upload queue.
 //!
 //! The identity is an Ed25519 key in `identity.key` in the data folder. It's
-//! created when the user opts in, never leaves Rust, and is kept out of
-//! `config.json` so sharing a config can't leak it. Every request carries the
+//! created the first time the user puts something online (reading the rankings
+//! doesn't need one), and is kept out of `config.json` so sharing a config
+//! can't leak it. It leaves Rust only as the recovery code the user asks for
+//! ([`recovery_code`]), to move it to another PC. Every request carries the
 //! public key, a timestamp and a signature over
 //! `METHOD \n path?query \n timestamp \n hex(sha256(body))`; the server
 //! checks the same message (its `mulsanne-api` crate, tested against the
@@ -40,6 +42,9 @@ pub struct Me {
     pub display_name: Option<String>,
     /// Unix seconds.
     pub created_at: i64,
+    /// Set while the user has a public profile.
+    #[serde(default)]
+    pub profile_id: Option<String>,
 }
 
 /// `POST /v1/laps` body. Times in seconds, distances in metres, speeds in m/s.
@@ -96,7 +101,11 @@ pub struct LeaderboardEntry {
     pub s1: f64,
     pub s2: f64,
     pub s3: f64,
+    /// Unix seconds; only the day is meaningful.
     pub recorded_at: i64,
+    /// The driver's public profile, when they have one.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,6 +169,12 @@ pub struct Settings {
     pub anonymous: bool,
     /// Send the telemetry of the best lap on each track and class.
     pub upload_traces: bool,
+    /// What friends see, separate from the rankings settings above: every
+    /// session once it's over, personal records, and live timing while it's
+    /// shared.
+    pub friends_sessions: bool,
+    pub friends_records: bool,
+    pub friends_live: bool,
 }
 
 pub fn settings(config_path: &Path) -> Settings {
@@ -174,6 +189,9 @@ pub fn settings(config_path: &Path) -> Settings {
         anonymous: flag("/online/anonymous"),
         // On unless turned off; configs from before the setting have no key.
         upload_traces: config.pointer("/online/uploadTraces").and_then(Value::as_bool).unwrap_or(true),
+        friends_sessions: config.pointer("/online/friends/sessions").and_then(Value::as_str) == Some("auto"),
+        friends_records: flag("/online/friends/records"),
+        friends_live: flag("/online/friends/live"),
     }
 }
 
@@ -196,7 +214,7 @@ fn api_url() -> String {
     API_URL.to_owned()
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -225,12 +243,109 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<SigningKey, String> {
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).map_err(|e| format!("Could not generate an online identity: {e}"))?;
     let key = SigningKey::from_bytes(&seed);
+    save_key(data_dir, &key)?;
+    Ok(key)
+}
+
+fn save_key(data_dir: &Path, key: &SigningKey) -> Result<(), String> {
     // Write then rename so a crash can't leave a truncated key behind.
     let tmp = data_dir.join(format!("{KEY_FILE}.tmp"));
-    std::fs::write(&tmp, URL_SAFE_NO_PAD.encode(seed))
+    std::fs::write(&tmp, URL_SAFE_NO_PAD.encode(key.to_bytes()))
+        .and_then(|_| private(&tmp))
         .and_then(|_| std::fs::rename(&tmp, key_path(data_dir)))
-        .map_err(|e| format!("Could not save the online identity: {e}"))?;
-    Ok(key)
+        .map_err(|e| format!("Could not save the online identity: {e}"))
+}
+
+/// Only this user may read the key. Windows' app data folders already are private.
+fn private(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    let _ = path;
+    Ok(())
+}
+
+/// Base32 without I, L, O and U, which are easy to misread (Crockford's).
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// The key and a 2-byte checksum, in groups of five characters.
+const CODE_BYTES: usize = 34;
+
+fn checksum(seed: &[u8]) -> [u8; 2] {
+    let hash = Sha256::digest(seed);
+    [hash[0], hash[1]]
+}
+
+fn encode_code(key: &SigningKey) -> String {
+    let seed = key.to_bytes();
+    let (mut code, mut buffer, mut bits, mut chars) = (String::new(), 0u32, 0, 0);
+    let mut push = |value: u32| {
+        if chars > 0 && chars % 5 == 0 {
+            code.push('-');
+        }
+        code.push(CODE_ALPHABET[(value & 31) as usize] as char);
+        chars += 1;
+    };
+    for byte in seed.iter().copied().chain(checksum(&seed)) {
+        buffer = (buffer << 8) | byte as u32;
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            push(buffer >> bits);
+        }
+    }
+    if bits > 0 {
+        push(buffer << (5 - bits));
+    }
+    code
+}
+
+/// Accepts lower case, any spacing, and the letters the alphabet leaves out.
+fn decode_code(code: &str) -> Result<SigningKey, String> {
+    const WRONG: &str = "That recovery code isn't right. Check it for typos.";
+    let (mut bytes, mut buffer, mut bits) = (Vec::with_capacity(CODE_BYTES), 0u32, 0);
+    for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+        let c = match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        };
+        let value = CODE_ALPHABET.iter().position(|a| *a as char == c).ok_or(WRONG)?;
+        buffer = (buffer << 5) | value as u32;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((buffer >> bits) as u8);
+        }
+    }
+    if bytes.len() != CODE_BYTES || bytes[32..] != checksum(&bytes[..32]) {
+        return Err(WRONG.into());
+    }
+    let seed: [u8; 32] = bytes[..32].try_into().map_err(|_| WRONG)?;
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+/// The identity as text, to bring it to another PC. Whoever has it is this user.
+pub fn recovery_code(data_dir: &Path) -> Result<String, String> {
+    Ok(encode_code(&require_key(data_dir)?))
+}
+
+/// Uses the identity of a recovery code on this PC. Never replaces one that's
+/// already here: that would orphan whatever it put online.
+pub async fn restore(data_dir: &Path, code: &str) -> Result<Me, String> {
+    let key = decode_code(code)?;
+    if load_key(data_dir)?.is_some_and(|k| k.to_bytes() != key.to_bytes()) {
+        return Err("This PC already has an online identity. Delete its online data in Settings first.".into());
+    }
+    let me: Me = match request_some(Some(&key), Method::GET, "/v1/me", None).await {
+        Err(RequestError::Status(StatusCode::UNAUTHORIZED, _)) => {
+            return Err("Nothing is online under this recovery code. Its data may have been deleted.".into());
+        }
+        other => other?,
+    };
+    save_key(data_dir, &key)?;
+    Ok(me)
 }
 
 pub fn delete_key(data_dir: &Path) -> Result<(), String> {
@@ -338,8 +453,10 @@ pub(crate) fn require_key(data_dir: &Path) -> Result<SigningKey, String> {
     load_key(data_dir)?.ok_or_else(|| "Online features are not set up on this PC".into())
 }
 
-pub async fn me(data_dir: &Path) -> Result<Me, String> {
-    Ok(request_some(Some(&require_key(data_dir)?), Method::GET, "/v1/me", None).await?)
+/// The registered user, or `None` when this PC has no identity yet.
+pub async fn me(data_dir: &Path) -> Result<Option<Me>, String> {
+    let Some(key) = load_key(data_dir)? else { return Ok(None) };
+    Ok(Some(request_some(Some(&key), Method::GET, "/v1/me", None).await?))
 }
 
 pub async fn set_display_name(data_dir: &Path, display_name: Option<String>) -> Result<Me, String> {
@@ -360,6 +477,15 @@ pub async fn delete_lap(data_dir: &Path, remote_id: &str) -> Result<(), String> 
     let key = require_key(data_dir)?;
     match request::<Value>(Some(&key), Method::DELETE, &format!("/v1/laps/{remote_id}"), None).await {
         // Already gone on the server.
+        Ok(_) | Err(RequestError::Status(StatusCode::NOT_FOUND, _)) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Stops sharing a session, by the id the server knows it by.
+pub async fn delete_session(data_dir: &Path, remote_id: &str) -> Result<(), String> {
+    let key = require_key(data_dir)?;
+    match request::<Value>(Some(&key), Method::DELETE, &format!("/v1/sessions/{remote_id}"), None).await {
         Ok(_) | Err(RequestError::Status(StatusCode::NOT_FOUND, _)) => Ok(()),
         Err(e) => Err(e.into()),
     }
@@ -414,12 +540,24 @@ pub fn spawn_uploader(app: AppHandle, wake: Arc<Notify>) {
         loop {
             drain_uploads(&app).await;
             drain_traces(&app).await;
+            sync_sharing(&app).await;
             tokio::select! {
                 _ = wake.notified() => {}
                 _ = tokio::time::sleep(UPLOAD_POLL) => {}
             }
         }
     });
+}
+
+async fn sync_sharing(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let settings = settings(&state.config_path);
+    if !settings.enabled {
+        return;
+    }
+    if let Ok(Some(key)) = load_key(&state.data_dir) {
+        crate::sharing::sync(app, &settings, &key).await;
+    }
 }
 
 async fn drain_uploads(app: &AppHandle) {
@@ -553,7 +691,35 @@ mod tests {
         std::fs::write(&path, r#"{"online":{"enabled":true,"lapUpload":"manual"}}"#).unwrap();
         let s = settings(&path);
         assert!(s.enabled && !s.auto_upload && !s.anonymous);
+        assert!(!s.friends_sessions && !s.friends_records && !s.friends_live, "nothing for friends unless asked");
+        std::fs::write(&path, r#"{"online":{"enabled":true,"lapUpload":"auto","friends":{"sessions":"manual","records":true}}}"#).unwrap();
+        let s = settings(&path);
+        assert!(s.auto_upload && !s.friends_sessions && s.friends_records);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recovery_codes_round_trip() {
+        for seed in [[0u8; 32], [7; 32], [255; 32]] {
+            let key = SigningKey::from_bytes(&seed);
+            let code = encode_code(&key);
+            assert_eq!(code.split('-').map(str::len).collect::<Vec<_>>(), [5; 11], "{code}");
+            assert_eq!(decode_code(&code).unwrap().to_bytes(), seed);
+            // Typed by hand: lower case, spaces, O for 0.
+            let typed = code.to_lowercase().replace('-', " ").replace('0', "o");
+            assert_eq!(decode_code(&typed).unwrap().to_bytes(), seed);
+        }
+    }
+
+    #[test]
+    fn wrong_recovery_codes_are_refused() {
+        let code = encode_code(&SigningKey::from_bytes(&[7; 32]));
+        let mut typo: Vec<char> = code.chars().collect();
+        typo[8] = if typo[8] == 'A' { 'B' } else { 'A' };
+        assert!(decode_code(&typo.iter().collect::<String>()).is_err());
+        assert!(decode_code(&code[..code.len() - 6]).is_err());
+        assert!(decode_code("").is_err());
+        assert!(decode_code("not a code!").is_err());
     }
 
     #[test]

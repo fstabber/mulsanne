@@ -28,6 +28,7 @@ Mulsanne is a free, open-source in-game overlay and telemetry app for **Le Mans 
 - Automatic lap recording with personal bests, telemetry traces, and lap comparison in the companion app.
 - Full race results: where every driver finished, with laps, best laps and gaps, filterable by class.
 - Live timing sharing: send a link and others follow your session in a browser, with standings, the track map and your fuel and tyres.
+- Friends, without an account: add each other with an invite link and share the sessions, records and live timing you choose. Separate from the public lap rankings.
 - An upcoming daily race schedule from RaceControl, shown in your local time without running the game.
 - Demo data for arranging the overlay without running the game.
 

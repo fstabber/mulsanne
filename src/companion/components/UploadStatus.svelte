@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from "../../lib/api";
+  import { ensureIdentity } from "../../lib/identity.svelte";
   import { uploads } from "../../lib/uploads.svelte";
 
   /** Upload state of one lap, with Upload / Retry / Remove actions. */
@@ -23,6 +24,7 @@
 
   const upload = () =>
     act(async () => {
+      if (!(await ensureIdentity())) return;
       if ((await api.uploadLaps([lapId])) === 0) error = "This lap can't be uploaded.";
     });
   const remove = () => act(() => api.removeLapUpload(lapId));

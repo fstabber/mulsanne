@@ -3,17 +3,19 @@
   import { onDestroy, onMount } from "svelte";
   import { api } from "../../lib/api";
   import { config } from "../../lib/config.svelte";
+  import { ensureIdentity } from "../../lib/identity.svelte";
+  import { showLiveToFriends } from "../../lib/liveShare";
   import type { ShareStatus } from "../../lib/types";
-  import { nav } from "../nav.svelte";
+  import Toggle from "./Toggle.svelte";
 
-  /** Shares live timing through a link that opens on mulsanne.xyz. */
+  /** Shares live timing through a link that opens on mulsanne.xyz, and with friends. */
 
   let share = $state<ShareStatus | null>(null);
   let busy = $state(false);
   let error = $state("");
   let copied = $state(false);
 
-  const enabled = $derived(config.value.online.enabled);
+  const friends = $derived(share && !share.ended ? share.friends : config.value.online.friends.live);
 
   onMount(async () => {
     share = await api.liveShareStatus().catch(() => null);
@@ -33,7 +35,10 @@
     }
   }
 
-  const start = () => act(async () => (share = await api.liveShareStart()));
+  const start = () =>
+    act(async () => {
+      if (await ensureIdentity()) share = await api.liveShareStart();
+    });
   const stop = () => act(async () => { await api.liveShareStop(); share = null; });
 
   async function copy() {
@@ -56,13 +61,7 @@
     {/if}
   </div>
 
-  {#if !enabled}
-    <p class="text-xs leading-relaxed text-muted">
-      Send a link so others can follow your session in a browser: standings, gaps, positions on the track map and your
-      car's fuel and tyres. Needs online features.
-    </p>
-    <button class="btn" onclick={() => (nav.page = "settings")}>Turn on in Settings</button>
-  {:else if !share}
+  {#if !share}
     <p class="text-xs leading-relaxed text-muted">
       Anyone with the link sees the standings with every driver's in-game name, gaps and positions on the map, your
       car's fuel, energy and tyres, and the weather. It updates once a second until you stop.
@@ -85,6 +84,10 @@
       <button class="btn" disabled={busy} onclick={stop}>Stop sharing</button>
     {/if}
   {/if}
+  <div class="flex items-center justify-between gap-3 border-t border-line pt-3">
+    <span>Show to friends <span class="block text-xs text-muted">They see you're live and need no link.</span></span>
+    <Toggle checked={friends} label="Show live timing to friends" onchange={(v) => act(() => showLiveToFriends(v))} />
+  </div>
   {#if error}
     <p class="text-xs text-bad">{error}</p>
   {/if}

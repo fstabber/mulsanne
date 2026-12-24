@@ -1,8 +1,10 @@
 <script lang="ts">
+  import DriverName from "../components/DriverName.svelte";
+  import FriendBoard from "../components/FriendBoard.svelte";
   import Select from "../components/Select.svelte";
   import { api } from "../../lib/api";
-  import { config } from "../../lib/config.svelte";
-  import { classColor, classLabel, classOrder, dateTime, lapTime, sectorTime } from "../../lib/format";
+  import { config, saveConfigNow } from "../../lib/config.svelte";
+  import { classColor, classLabel, classOrder, dateOnly, lapTime, sectorTime } from "../../lib/format";
   import CarRender from "../../lib/CarRender.svelte";
   import CarSilhouette from "../../lib/CarSilhouette.svelte";
   import { liveryCandidates } from "../../lib/liveries";
@@ -23,6 +25,8 @@
   }
 
   const enabled = $derived(config.value.online.enabled);
+  /** Whose laps the board shows. */
+  let who = $state<"everyone" | "friends">("everyone");
   let boards = $state<BoardSummary[]>([]);
   let board = $state<BoardSummary | null>(null);
   let search = $state("");
@@ -127,6 +131,12 @@
     }
   }
 
+  /** Reading the rankings needs no identity and sends nothing of the user's. */
+  async function turnOn() {
+    config.value.online.enabled = true;
+    await saveConfigNow();
+  }
+
   $effect(() => {
     if (enabled) void loadBoards();
   });
@@ -149,8 +159,11 @@
   <div class="page">
     <PageHeader title="Rankings" description="Best laps per track and car class from other Mulsanne drivers." />
     <div class="card empty-state">
-      <p class="mb-4">Compare your lap times with other drivers. Turn on online features to see the rankings.</p>
-      <button class="btn btn-primary" onclick={() => (nav.page = "settings")}>Open Settings</button>
+      <p class="mx-auto mb-4 max-w-md">
+        Compare your lap times with other drivers. This turns on online features, which are off so that Mulsanne
+        doesn't contact its server. Looking needs no account, and nothing of yours is uploaded.
+      </p>
+      <button class="btn btn-primary" onclick={turnOn}>Show rankings</button>
     </div>
   </div>
 {:else}
@@ -224,11 +237,24 @@
             <p class="mb-4 text-sm text-bad">{error}</p>
           {/if}
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div class="text-sm text-muted">
-              {board.drivers}
-              {board.drivers === 1 ? "driver" : "drivers"} in {classLabel(board.carClass)}
+            <div class="flex items-center gap-4">
+              <div class="flex rounded-md bg-surface-2 p-0.5" role="group" aria-label="Whose laps">
+                {#each [["everyone", "Everyone"], ["friends", "Friends"]] as const as [id, label] (id)}
+                  <button
+                    class={["rounded px-3 py-1 text-sm font-medium", who === id ? "bg-surface-3 text-fg" : "text-muted hover:text-fg"]}
+                    aria-pressed={who === id}
+                    onclick={() => (who = id)}>{label}</button
+                  >
+                {/each}
+              </div>
+              {#if who === "everyone"}
+                <div class="text-sm text-muted">
+                  {board.drivers}
+                  {board.drivers === 1 ? "driver" : "drivers"} in {classLabel(board.carClass)}
+                </div>
+              {/if}
             </div>
-            <div class="flex gap-2">
+            {#if who === "everyone"}<div class="flex gap-2">
               <Select
                 class="min-w-40 text-sm"
                 bind:value={sessionType}
@@ -246,9 +272,12 @@
                   ]}
                 />
               {/if}
-            </div>
+            </div>{/if}
           </div>
 
+          {#if who === "friends"}
+            <FriendBoard track={board.track} carClass={board.carClass} />
+          {:else}
           {#if podium.length}
             <!-- 2nd, 1st, 3rd, like a real podium. -->
             <div class="mb-4 grid grid-cols-3 items-end gap-3">
@@ -286,7 +315,7 @@
                     </div>
                     <div class="relative px-4 pb-4">
                       <div class="mt-1 truncate font-semibold">
-                        {#if e.driver}{e.driver}{:else}<span class="font-normal text-muted">Anonymous</span>{/if}
+                        <DriverName name={e.driver} profile={e.profile} />
                       </div>
                       <div class="truncate text-xs text-muted">{e.car}{teamName(e) ? ` · ${teamName(e)}` : ""}</div>
                       <div class={["mt-1.5 font-bold tnum", first ? "text-2xl text-best" : "text-lg"]}>{lapTime(e.lapTime)}</div>
@@ -329,7 +358,7 @@
                       {/if}
                     </td>
                     <td class="px-3 py-2 font-medium">
-                      {#if e.driver}{e.driver}{:else}<span class="font-normal text-muted">Anonymous</span>{/if}
+                      <DriverName name={e.driver} profile={e.profile} />
                       {#if you}<span class="ml-1 rounded bg-accent px-1 text-[10px] font-bold text-white">YOU</span>{/if}
                     </td>
                     <td class="px-3 py-1">
@@ -351,7 +380,7 @@
                     <td class="hidden px-3 py-2 text-muted 2xl:table-cell">{sectorTime(e.s1)} · {sectorTime(e.s2)} · {sectorTime(e.s3)}</td>
                     <td class="px-3 py-1 text-muted">
                       <span class="block">{e.sessionType}</span>
-                      <span class="block text-xs">{dateTime(e.recordedAt)}</span>
+                      <span class="block text-xs">{dateOnly(e.recordedAt)}</span>
                     </td>
                     <td class="px-2 py-2 text-right">
                       {#if e.hasTrace && !you}
@@ -381,6 +410,7 @@
             <div class="mt-3 text-center">
               <button class="btn" disabled={loading} onclick={() => loadEntries(true)}>Show more ({total - entries.length})</button>
             </div>
+          {/if}
           {/if}
         </div>
       {:else if error}

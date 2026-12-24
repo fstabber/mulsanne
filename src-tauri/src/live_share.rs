@@ -40,6 +40,8 @@ pub struct ShareStatus {
     /// Unix seconds.
     pub expires_at: i64,
     pub viewers: usize,
+    /// Friends see that this share is live; others need the link.
+    pub friends: bool,
     /// The last push failed; cleared by the next one that succeeds.
     pub error: Option<String>,
     /// The server ended the share (expired, or started elsewhere); nothing
@@ -103,10 +105,13 @@ pub async fn start(app: &AppHandle) -> Result<ShareStatus, String> {
     stop(app).await;
 
     let created: Created = online::request_some(Some(&key), Method::POST, "/v1/live", None).await?;
+    // Best effort: without it the link still works, and the switch shows it's off.
+    let friends = online::settings(&state.config_path).friends_live && open_to_friends(&key, &created.id, true).await.is_ok();
     let status = ShareStatus {
         url: format!("{VIEWER_URL}#{}", created.id),
         id: created.id,
         expires_at: created.expires_at,
+        friends,
         ..Default::default()
     };
     let shared = Arc::new(Mutex::new(status.clone()));
@@ -117,6 +122,31 @@ pub async fn start(app: &AppHandle) -> Result<ShareStatus, String> {
     }
     let _ = app.emit(EVENT, Some(&status));
     Ok(status)
+}
+
+async fn open_to_friends(key: &ed25519_dalek::SigningKey, id: &str, friends: bool) -> Result<(), RequestError> {
+    let body = json!({ "friends": friends });
+    online::request::<Value>(Some(key), Method::PATCH, &path(id, ""), Some(&body)).await.map(|_| ())
+}
+
+/// Opens the running share to friends, or closes it to them. Does nothing
+/// when not sharing.
+pub async fn set_friends(app: &AppHandle, friends: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let shared = {
+        let running = state.live.running.lock().unwrap_or_else(|e| e.into_inner());
+        running.as_ref().map(|r| r.status.clone())
+    };
+    let Some(shared) = shared else { return Ok(()) };
+    let id = shared.lock().unwrap_or_else(|e| e.into_inner()).id.clone();
+    open_to_friends(&online::require_key(&state.data_dir)?, &id, friends).await?;
+    let status = {
+        let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+        s.friends = friends;
+        s.clone()
+    };
+    let _ = app.emit(EVENT, Some(&status));
+    Ok(())
 }
 
 /// Stops sending and ends the share on the server, so viewers see it end.

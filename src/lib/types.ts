@@ -430,6 +430,8 @@ export interface OnlineMe {
   displayName: string | null;
   /** Unix seconds. */
   createdAt: number;
+  /** Set while the user has a public profile (`mulsanne.xyz/driver#…`). */
+  profileId: string | null;
 }
 
 /** queued → ranked | held, or failed (retried) | rejected (by the server). */
@@ -462,8 +464,10 @@ export interface LeaderboardEntry {
   s1: number;
   s2: number;
   s3: number;
-  /** Unix seconds. */
+  /** Unix seconds; only the day is meaningful. */
   recordedAt: number;
+  /** The driver's public profile, when they have one. */
+  profile: string | null;
 }
 
 export interface Leaderboard {
@@ -488,8 +492,128 @@ export interface ShareStatus {
   /** Unix seconds. */
   expiresAt: number;
   viewers: number;
+  /** Friends see that this share is live; others need the link. */
+  friends: boolean;
   /** The last push failed; cleared when one succeeds. */
   error: string | null;
   /** The server ended the share; nothing more is sent. */
   ended: boolean;
+}
+
+export interface Friend {
+  /** Id of the friendship. */
+  id: string;
+  /** Their display name; `null` when they have none. */
+  name: string | null;
+  /** What this PC calls them. Never sent. */
+  nickname: string | null;
+  /** How many sessions and records they share with friends. */
+  sessions: number;
+  records: number;
+  /** Live share they opened to friends. */
+  live: string | null;
+}
+
+export interface FriendList {
+  friends: Friend[];
+  /** Invites nobody has used yet. */
+  openInvites: number;
+}
+
+export interface FriendInvite {
+  url: string;
+  /** Unix seconds. */
+  expiresAt: number;
+}
+
+/** A shared session as others see it: it names no drivers. */
+export interface SharedSummary {
+  track: string;
+  sessionType: string;
+  car: string;
+  carClass: string;
+  vehFile: string;
+  startedAt: number;
+  position: number | null;
+  classPosition: number | null;
+  /** Cars in the results. */
+  cars: number | null;
+  lapCount: number;
+  bestLap: number | null;
+}
+
+export interface SharedLap {
+  number: number;
+  lapTime: number;
+  s1: number | null;
+  s2: number | null;
+  s3: number | null;
+  valid: boolean;
+  outLap: boolean;
+  inLap: boolean;
+}
+
+export interface FriendSession {
+  id: string;
+  session: SharedSummary;
+}
+
+export interface SharedSessionDetail {
+  session: SharedSummary;
+  laps: SharedLap[];
+}
+
+export interface FriendRecord {
+  track: string;
+  car: string;
+  carClass: string;
+  vehFile: string;
+  lapTime: number;
+  s1: number | null;
+  s2: number | null;
+  s3: number | null;
+  /** Unix seconds; only the day is meaningful. */
+  recordedAt: number;
+}
+
+/** A friend's best shared lap on one track and class. */
+export interface FriendBoardEntry extends FriendRecord {
+  /** Friendship id. */
+  friend: string;
+  name: string | null;
+}
+
+/** How a session on this PC is shared. */
+export interface SessionShare {
+  sessionId: number;
+  friends: boolean;
+  link: boolean;
+  url: string | null;
+  /** queued: goes out when the session is over. stopped: the user stopped sharing it. */
+  status: "queued" | "shared" | "rejected" | "stopped";
+  /** Unix seconds; the server deletes its copy then. */
+  expiresAt: number | null;
+  error: string | null;
+}
+
+/** One of the user's own laps on the server, whether or not this PC still has it. */
+export interface OnlineLap {
+  id: string;
+  track: string;
+  car: string;
+  carClass: string;
+  sessionType: string;
+  lapTime: number;
+  anonymous: boolean;
+  status: "ranked" | "held";
+  hasTrace: boolean;
+  recordedAt: number;
+}
+
+export interface OnlineSession {
+  id: string;
+  friends: boolean;
+  linkId: string | null;
+  expiresAt: number;
+  session: SharedSummary;
 }

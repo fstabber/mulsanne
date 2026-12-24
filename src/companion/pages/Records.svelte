@@ -4,6 +4,7 @@
   import { classColor, classLabel, dateTime, lapTime, sectorTime } from "../../lib/format";
   import type { PersonalBest } from "../../lib/types";
   import { config } from "../../lib/config.svelte";
+  import { ensureIdentity } from "../../lib/identity.svelte";
   import { uploadable, uploads } from "../../lib/uploads.svelte";
   import TrackOutline from "../../lib/TrackOutline.svelte";
   import UploadStatus from "../components/UploadStatus.svelte";
@@ -30,6 +31,7 @@
 
   async function uploadAll() {
     uploadError = "";
+    if (!(await ensureIdentity())) return;
     try {
       await api.uploadLaps(toUpload.map((b) => b.lapId));
     } catch (e) {
