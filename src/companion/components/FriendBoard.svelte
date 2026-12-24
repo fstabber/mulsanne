@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "../../lib/api";
   import CarRender from "../../lib/CarRender.svelte";
+  import CarSilhouette from "../../lib/CarSilhouette.svelte";
   import { dateOnly, lapTime, sectorTime } from "../../lib/format";
   import { friendLabel, friends } from "../../lib/friends.svelte";
   import { identity, loadIdentity } from "../../lib/identity.svelte";
@@ -95,7 +96,11 @@
             </td>
             <td class="px-3 py-1">
               <div class="flex items-center gap-3">
-                <CarRender file={liveryCandidates(r.vehFile, r.car, carClass)} view="thumb" alt={r.car} class="h-9 w-[84px] shrink-0 object-contain" />
+                <span class="flex h-9 w-[84px] shrink-0 items-center justify-center">
+                  <CarRender file={liveryCandidates(r.vehFile, r.car, carClass)} view="thumb" alt="" class="h-9 w-[84px] object-contain">
+                    {#snippet fallback()}<CarSilhouette class="h-7 w-[72px] text-muted" />{/snippet}
+                  </CarRender>
+                </span>
                 {r.car}
               </div>
             </td>
