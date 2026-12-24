@@ -14,6 +14,7 @@
   import AddFriendDialog from "./components/AddFriendDialog.svelte";
   import ChangelogDialog from "./components/ChangelogDialog.svelte";
   import ConfirmDialog from "./components/ConfirmDialog.svelte";
+  import FriendsIntro from "./components/FriendsIntro.svelte";
   import FriendsNav from "./components/FriendsNav.svelte";
   import IdentityDialog from "./components/IdentityDialog.svelte";
   import StarPrompt from "./components/StarPrompt.svelte";
@@ -314,6 +315,7 @@
 </div>
 
 <ChangelogDialog />
+<FriendsIntro />
 <ConfirmDialog />
 <AddFriendDialog />
 <IdentityDialog />

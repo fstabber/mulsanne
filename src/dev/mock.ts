@@ -2,7 +2,8 @@
 // be developed in a normal browser (`pnpm dev`, then open http://localhost:1420
 // or http://localhost:1420/#overlay; add ?nolive to simulate the game not running,
 // ?nolaps for a fresh install with nothing recorded, ?seen=0.6.0 to show the
-// changelog as if updating from that version, ?screenshot for website screenshots
+// introduction to friends as if updating from that version (add &intro=done for
+// the changelog), ?screenshot for website screenshots
 // (no demo labels), ?sharing to start with online features
 // on, friends, and live timing being shared, ?usageMinutes=30 to show the GitHub
 // star popup after the usage threshold, ?page=rankings to
@@ -36,6 +37,7 @@ export async function install(inApp = false) {
     ...(sharing && { online: { enabled: true, friends: { sessions: "manual", records: true, live: true } } }),
     general: {
       ...(params.has("seen") && { lastSeenVersion: params.get("seen") }),
+      ...(params.get("intro") === "done" && { friendsIntroDone: true }),
       ...(params.has("usageMinutes") && { starPromptUsageMs: Number(params.get("usageMinutes")) * 60_000 }),
     },
   };
