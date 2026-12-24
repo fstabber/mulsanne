@@ -46,6 +46,8 @@ export interface AppConfig {
     showChangelog: boolean;
     /** Last installed version whose release notes were handled. */
     lastSeenVersion: string;
+    /** The introduction to friends was shown, or isn't needed (new installs). */
+    friendsIntroDone: boolean;
     /** Visible companion usage accumulated before asking for a GitHub star. */
     starPromptUsageMs: number;
     /** The user starred or dismissed the GitHub star popup, so it never shows again. */
@@ -78,6 +80,15 @@ export interface AppConfig {
     anonymous: boolean;
     /** Send the telemetry of your best lap on each track and class. */
     uploadTraces: boolean;
+    /** What friends see. Separate from the rankings settings above. */
+    friends: {
+      /** Share sessions only when asked, or every one once it's over. */
+      sessions: "manual" | "auto";
+      /** Show personal records. */
+      records: boolean;
+      /** Show live timing while it's shared. */
+      live: boolean;
+    };
   };
   widgets: Record<string, WidgetConfig>;
   /** Id of the profile mirrored by `general.scale/opacity` and `widgets`. */
@@ -321,8 +332,8 @@ function defaults(): AppConfig {
   const widgets = defaultWidgets();
   return {
     version: 1,
-    general: { units: "metric", updateHz: 30, onlyOnTrack: true, hideUnfocused: false, showChangelog: true, lastSeenVersion: "", starPromptUsageMs: 0, starPromptDone: false, snap: 4, scale: 1, opacity: 0.92, monitor: "", editShortcut: DEFAULT_SHORTCUTS.edit, visibilityShortcut: DEFAULT_SHORTCUTS.visibility, titleBar: "system" },
-    online: { enabled: false, lapUpload: "manual", anonymous: false, uploadTraces: true },
+    general: { units: "metric", updateHz: 30, onlyOnTrack: true, hideUnfocused: false, showChangelog: true, lastSeenVersion: "", friendsIntroDone: false, starPromptUsageMs: 0, starPromptDone: false, snap: 4, scale: 1, opacity: 0.92, monitor: "", editShortcut: DEFAULT_SHORTCUTS.edit, visibilityShortcut: DEFAULT_SHORTCUTS.visibility, titleBar: "system" },
+    online: { enabled: false, lapUpload: "manual", anonymous: false, uploadTraces: true, friends: { sessions: "manual", records: false, live: false } },
     widgets,
     activeProfile: "default",
     profiles: { default: { name: "Default", scale: 1, opacity: 0.92, widgets: structuredClone(widgets) } },
@@ -348,7 +359,7 @@ function merge(stored: any): AppConfig {
   if (general.titleBar !== "app" && general.titleBar !== "none") {
     general.titleBar = base.general.titleBar;
   }
-  const online = { ...base.online, ...(stored.online ?? {}) };
+  const online = { ...base.online, ...(stored.online ?? {}), friends: { ...base.online.friends, ...(stored.online?.friends ?? {}) } };
   const widgets = mergeWidgets(stored.widgets);
   const profiles: Record<string, Profile> = {};
   for (const [id, p] of Object.entries<any>(stored.profiles ?? {})) {
@@ -411,12 +422,16 @@ function syncActiveProfile() {
 /** Persists the current config (debounced) and broadcasts it to the other window. */
 export function saveConfig() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    syncActiveProfile();
-    const snapshot = $state.snapshot(config.value);
-    lastSaved = JSON.stringify(snapshot);
-    api.saveConfig(snapshot);
-  }, 250);
+  saveTimer = setTimeout(saveConfigNow, 250);
+}
+
+/** Like `saveConfig`, for when the backend has to see the change right away. */
+export function saveConfigNow(): Promise<void> {
+  clearTimeout(saveTimer);
+  syncActiveProfile();
+  const snapshot = $state.snapshot(config.value);
+  lastSaved = JSON.stringify(snapshot);
+  return api.saveConfig(snapshot);
 }
 
 export function resetLayout() {

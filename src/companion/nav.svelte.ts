@@ -10,7 +10,7 @@ export interface RankedLap {
   s3: number;
 }
 
-export type Page = "live" | "overlays" | "sessions" | "analysis" | "records" | "rankings" | "schedule" | "settings";
+export type Page = "live" | "overlays" | "sessions" | "analysis" | "records" | "rankings" | "friend" | "schedule" | "settings";
 
 class Nav {
   page = $state<Page>("live");
@@ -22,6 +22,20 @@ class Nav {
   /** A ranked lap from the online leaderboards to compare with, instead of `lapB`. */
   remoteB = $state<RankedLap | null>(null);
   track = $state<string | null>(null);
+  /** Friend opened from the sidebar. */
+  friendId = $state<string | null>(null);
+  /** Settings section to scroll to; cleared once it's shown. */
+  section = $state<string | null>(null);
+
+  openFriend(id: string) {
+    this.friendId = id;
+    this.page = "friend";
+  }
+
+  openSharingSettings() {
+    this.section = "sharing";
+    this.page = "settings";
+  }
 
   openAnalysis(track: string, lapA: number, lapB: number | null = null) {
     this.track = track;

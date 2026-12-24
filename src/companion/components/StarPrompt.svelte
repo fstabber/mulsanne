@@ -14,7 +14,7 @@
   }
 </script>
 
-{#if starPrompt.open && !updater.changelogOpen}
+{#if starPrompt.open && !updater.changelogOpen && !updater.friendsIntroOpen}
   <aside
     class="fixed right-5 bottom-5 z-40 w-80 rounded-xl border border-line bg-surface p-4 text-sm shadow-2xl"
     role="status"

@@ -3,6 +3,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
   import { loadConfig } from "../lib/config.svelte";
+  import { watchShares } from "../lib/shares.svelte";
   import { watchUploads } from "../lib/uploads.svelte";
   import { live, startLive } from "../lib/live.svelte";
   import { handleLocalShortcuts } from "../lib/shortcuts";
@@ -10,10 +11,15 @@
   import { initStarPrompt } from "../lib/star.svelte";
   import { initUpdater, installUpdate, updater } from "../lib/updater.svelte";
   import { nav, type Page } from "./nav.svelte";
+  import AddFriendDialog from "./components/AddFriendDialog.svelte";
   import ChangelogDialog from "./components/ChangelogDialog.svelte";
   import ConfirmDialog from "./components/ConfirmDialog.svelte";
+  import FriendsIntro from "./components/FriendsIntro.svelte";
+  import FriendsNav from "./components/FriendsNav.svelte";
+  import IdentityDialog from "./components/IdentityDialog.svelte";
   import StarPrompt from "./components/StarPrompt.svelte";
   import Analysis from "./pages/Analysis.svelte";
+  import Friend from "./pages/Friend.svelte";
   import Live from "./pages/Live.svelte";
   import Overlays from "./pages/Overlays.svelte";
   import Rankings from "./pages/Rankings.svelte";
@@ -60,6 +66,7 @@
     startLive();
     void loadConfig().then(initUpdater).then(initStarPrompt);
     watchUploads();
+    watchShares();
     const stopShortcuts = handleLocalShortcuts();
 
     if (!("__TAURI_INTERNALS__" in window)) return stopShortcuts;
@@ -190,7 +197,7 @@
         collapsed ? "w-[60px]" : "w-[220px]",
       ]}
     >
-      <div class="flex flex-col gap-0.5 px-2 pt-3">
+      <div class="flex shrink-0 flex-col gap-0.5 px-2 pt-3">
         {#each PAGES as p}
           <button
             class={[
@@ -209,7 +216,8 @@
           </button>
         {/each}
       </div>
-      <div class="mt-auto">
+      <FriendsNav {collapsed} />
+      <div class="mt-auto shrink-0 pt-2">
         <button
           class={[
             "mx-2 mb-1 flex items-center gap-3 rounded-md py-2 font-display text-[15px] font-semibold tracking-[0.08em] whitespace-nowrap text-muted uppercase transition-colors hover:bg-surface-2 hover:text-fg",
@@ -295,6 +303,8 @@
         <Records />
       {:else if nav.page === "rankings"}
         <Rankings />
+      {:else if nav.page === "friend"}
+        <Friend />
       {:else if nav.page === "schedule"}
         <Schedule />
       {:else}
@@ -305,5 +315,8 @@
 </div>
 
 <ChangelogDialog />
+<FriendsIntro />
 <ConfirmDialog />
+<AddFriendDialog />
+<IdentityDialog />
 <StarPrompt />

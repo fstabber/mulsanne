@@ -6,9 +6,10 @@
   import { live } from "../../lib/live.svelte";
   import { REPO_URL, starOnGitHub } from "../../lib/star.svelte";
   import { checkForUpdate, installUpdate, updater } from "../../lib/updater.svelte";
-  import OnlineSettings from "../components/OnlineSettings.svelte";
+  import SharingSettings from "../components/SharingSettings.svelte";
   import ShortcutInput from "../components/ShortcutInput.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import { nav } from "../nav.svelte";
 
   const g = $derived(config.value.general);
 
@@ -17,6 +18,13 @@
     g[action === "edit" ? "editShortcut" : "visibilityShortcut"] = accelerator;
     saveConfig();
   }
+
+  let sharing: HTMLElement;
+  $effect(() => {
+    if (nav.section !== "sharing") return;
+    nav.section = null;
+    sharing.scrollIntoView();
+  });
 
   let starError = $state(false);
   const star = () => starOnGitHub().catch(() => (starError = true));
@@ -33,7 +41,7 @@
 </script>
 
 <div class="page">
-  <PageHeader title="Settings" description="Units, the overlay window, shortcuts, updates and online features." />
+  <PageHeader title="Settings" description="Units, the overlay window, shortcuts, updates, and what you share." />
 
   <div class="flex max-w-3xl flex-col gap-8">
     {#if live.status.experimentalLinux}
@@ -205,9 +213,9 @@
       </div>
     </section>
 
-    <section>
-      <h2 class="mb-3 section-title">Online</h2>
-      <OnlineSettings />
+    <section bind:this={sharing} class="scroll-mt-6">
+      <h2 class="mb-3 section-title">Sharing &amp; privacy</h2>
+      <SharingSettings />
     </section>
   </div>
 

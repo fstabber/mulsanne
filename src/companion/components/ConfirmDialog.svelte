@@ -38,6 +38,12 @@
           {#if pending.message}
             <p id="confirm-message" class="text-sm leading-relaxed text-muted">{pending.message}</p>
           {/if}
+          {#if pending.option}
+            <label class="flex items-start gap-2.5 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm">
+              <input type="checkbox" class="mt-0.5 accent-accent" bind:checked={confirmState.option} />
+              <span>{pending.option}</span>
+            </label>
+          {/if}
           {#if pending.note}
             <p class="rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs leading-relaxed text-muted">{pending.note}</p>
           {/if}

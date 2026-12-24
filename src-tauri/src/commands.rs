@@ -6,11 +6,13 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::db::{Filters, LapRecord, LapTrace, PersonalBest, SessionSummary, TrackMap, UploadState};
 use crate::engine::PreviewSim;
+use crate::friends::{self, Friend, Friends};
 use crate::live_share::ShareStatus;
 use crate::results::ResultEntry;
 use crate::model::Snapshot;
 use crate::online::{BoardSummary, Leaderboard, LeaderboardQuery, Me};
 use crate::schedule::Schedule;
+use crate::sharing::SessionShare;
 use crate::AppState;
 
 type CmdResult<T> = Result<T, String>;
@@ -277,14 +279,22 @@ pub fn get_track_map(state: State<AppState>, track: String) -> CmdResult<Option<
 }
 
 #[tauri::command]
-pub fn delete_lap(state: State<AppState>, lap_id: i64) -> CmdResult<()> {
+pub fn delete_lap(state: State<AppState>, lap_id: i64, remove_online: bool) -> CmdResult<()> {
+    if remove_online {
+        state.db.queue_lap_removal(lap_id)?;
+        state.uploads.notify_one();
+    }
     state.db.delete_lap(lap_id)?;
     state.shared.reload_reference.store(true, Ordering::Release);
     Ok(())
 }
 
 #[tauri::command]
-pub fn delete_session(state: State<AppState>, session_id: i64) -> CmdResult<()> {
+pub fn delete_session(state: State<AppState>, session_id: i64, remove_online: bool) -> CmdResult<()> {
+    if remove_online {
+        state.db.queue_session_removals(session_id)?;
+        state.uploads.notify_one();
+    }
     state.db.delete_session(session_id)?;
     state.shared.reload_reference.store(true, Ordering::Release);
     Ok(())
@@ -301,7 +311,7 @@ pub async fn online_register(state: State<'_, AppState>, display_name: Option<St
 }
 
 #[tauri::command]
-pub async fn online_me(state: State<'_, AppState>) -> CmdResult<Me> {
+pub async fn online_me(state: State<'_, AppState>) -> CmdResult<Option<Me>> {
     crate::online::me(&state.data_dir).await
 }
 
@@ -315,8 +325,163 @@ pub async fn online_delete_data(app: AppHandle, state: State<'_, AppState>) -> C
     crate::live_share::stop(&app).await;
     crate::online::delete_data(&state.data_dir).await?;
     state.db.clear_uploads()?;
+    state.db.clear_sharing()?;
+    state.friend_check.forget();
+    let _ = app.emit("lap-uploads-changed", ());
+    let _ = app.emit(crate::sharing::EVENT, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn online_recovery_code(state: State<AppState>) -> CmdResult<String> {
+    crate::online::recovery_code(&state.data_dir)
+}
+
+#[tauri::command]
+pub async fn online_restore(state: State<'_, AppState>, code: String) -> CmdResult<Me> {
+    crate::online::restore(&state.data_dir, &code).await
+}
+
+/// Turns the public profile on or off.
+#[tauri::command]
+pub async fn online_set_profile(state: State<'_, AppState>, enabled: bool) -> CmdResult<Me> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::set_profile(&state.data_dir, enabled).await
+}
+
+/// Every lap this user has on the server, also those no longer on this PC.
+#[tauri::command]
+pub async fn online_laps(state: State<'_, AppState>, offset: i64) -> CmdResult<friends::OnlineLaps> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::online_laps(&state.data_dir, offset).await
+}
+
+#[tauri::command]
+pub async fn online_sessions(state: State<'_, AppState>) -> CmdResult<Vec<friends::OnlineSession>> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::online_sessions(&state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn remove_online_lap(app: AppHandle, state: State<'_, AppState>, remote_id: String) -> CmdResult<()> {
+    crate::online::delete_lap(&state.data_dir, friends::id(&remote_id)?).await?;
+    state.db.remove_upload_by_remote(&remote_id)?;
     let _ = app.emit("lap-uploads-changed", ());
     Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_online_session(app: AppHandle, state: State<'_, AppState>, remote_id: String) -> CmdResult<()> {
+    crate::online::delete_session(&state.data_dir, friends::id(&remote_id)?).await?;
+    if let Some(session_id) = state.db.session_of_share(&remote_id)? {
+        state.db.stop_session_share(session_id)?;
+        let _ = app.emit(crate::sharing::EVENT, session_id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn friends_list(state: State<'_, AppState>) -> CmdResult<Friends> {
+    crate::online::require_enabled(&state.config_path)?;
+    let mut list = friends::list(&state.data_dir).await?;
+    state.friend_check.set(!list.friends.is_empty());
+    let mut names = state.db.friend_names()?;
+    for friend in &mut list.friends {
+        friend.nickname = names.remove(&friend.id);
+    }
+    // Left over from friends who are gone.
+    for id in names.keys() {
+        state.db.set_friend_name(id, None)?;
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn friends_invite(state: State<'_, AppState>) -> CmdResult<friends::Invite> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::invite(&state.data_dir).await
+}
+
+#[tauri::command]
+pub async fn friends_cancel_invites(state: State<'_, AppState>) -> CmdResult<()> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::cancel_invites(&state.data_dir).await
+}
+
+/// Accepts a pasted invite link.
+#[tauri::command]
+pub async fn friends_accept(state: State<'_, AppState>, invite: String) -> CmdResult<Friend> {
+    crate::online::require_enabled(&state.config_path)?;
+    let friend = friends::accept(&state.data_dir, &invite).await?;
+    // Records and queued sessions were waiting for a first friend.
+    state.friend_check.set(true);
+    state.uploads.notify_one();
+    Ok(friend)
+}
+
+#[tauri::command]
+pub async fn friends_remove(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::remove(&state.data_dir, &id).await?;
+    state.friend_check.forget();
+    state.db.set_friend_name(&id, None)
+}
+
+/// Sets what this PC calls a friend. Stays on this PC.
+#[tauri::command]
+pub fn friends_rename(state: State<AppState>, id: String, name: Option<String>) -> CmdResult<()> {
+    let name = name.map(|n| n.trim().chars().take(32).collect::<String>()).filter(|n| !n.is_empty());
+    state.db.set_friend_name(&id, name.as_deref())
+}
+
+#[tauri::command]
+pub async fn friend_sessions(state: State<'_, AppState>, id: String) -> CmdResult<Vec<friends::FriendSession>> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::sessions(&state.data_dir, &id).await
+}
+
+#[tauri::command]
+pub async fn friend_session(state: State<'_, AppState>, id: String, session_id: String) -> CmdResult<friends::SessionDetail> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::session(&state.data_dir, &id, &session_id).await
+}
+
+#[tauri::command]
+pub async fn friend_records(state: State<'_, AppState>, id: String) -> CmdResult<Vec<friends::FriendRecord>> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::records(&state.data_dir, &id).await
+}
+
+/// Friends' best shared laps on one track and class.
+#[tauri::command]
+pub async fn friend_board(state: State<'_, AppState>, track: String, car_class: String) -> CmdResult<Vec<friends::FriendBoardEntry>> {
+    crate::online::require_enabled(&state.config_path)?;
+    friends::board(&state.data_dir, &track, &car_class).await
+}
+
+#[tauri::command]
+pub fn session_shares(state: State<AppState>) -> CmdResult<Vec<SessionShare>> {
+    state.db.session_shares()
+}
+
+/// Shares a session with friends, by link, both, or (neither) no longer.
+#[tauri::command]
+pub async fn share_session(app: AppHandle, session_id: i64, friends: bool, link: bool) -> CmdResult<()> {
+    crate::sharing::share(&app, session_id, friends, link).await
+}
+
+/// Applies changed sharing settings now instead of at the next poll.
+#[tauri::command]
+pub fn sync_sharing(state: State<AppState>) {
+    state.uploads.notify_one();
+}
+
+/// Opens a live share, shared session or public profile in the default
+/// browser. The URL is built here, so the webview needs no permission for it.
+#[tauri::command]
+pub fn open_shared_page(app: AppHandle, kind: String, id: String) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(friends::page_url(&kind, &id)?, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Starts sharing live timing; returns the viewer link.
@@ -334,6 +499,12 @@ pub async fn live_share_stop(app: AppHandle) -> CmdResult<()> {
 #[tauri::command]
 pub fn live_share_status(state: State<AppState>) -> Option<ShareStatus> {
     state.live.status()
+}
+
+/// Whether friends see the running share.
+#[tauri::command]
+pub async fn live_share_set_friends(app: AppHandle, friends: bool) -> CmdResult<()> {
+    crate::live_share::set_friends(&app, friends).await
 }
 
 /// Opens the open share's viewer page in the default browser. The URL comes

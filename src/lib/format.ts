@@ -118,6 +118,11 @@ export function dateTime(unixSeconds: number): string {
   });
 }
 
+/** The day only. In UTC, as the server gives laps without their time of day. */
+export function dateOnly(unixSeconds: number): string {
+  return new Date(unixSeconds * 1000).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+}
+
 /** Short driver label: "Jan Kowalski" -> "J. Kowalski". */
 export function shortName(name: string): string {
   const parts = name.trim().split(/\s+/);

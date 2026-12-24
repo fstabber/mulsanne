@@ -4,6 +4,7 @@ mod damage;
 pub mod db;
 pub mod demo;
 mod engine;
+pub mod friends;
 pub mod live_share;
 #[cfg(target_os = "linux")]
 mod viewport;
@@ -17,6 +18,7 @@ pub mod results;
 #[cfg(test)]
 mod results_e2e;
 pub mod schedule;
+pub mod sharing;
 mod shortcuts;
 
 use std::path::PathBuf;
@@ -38,6 +40,8 @@ pub struct AppState {
     pub uploads: Arc<tokio::sync::Notify>,
     /// The open live timing share, if any.
     pub live: live_share::LiveShare,
+    /// Whether the user has friends to share with.
+    pub friend_check: sharing::FriendCheck,
     /// Monitor the overlay currently covers, as stored in `general.monitor` ("" = primary).
     pub overlay_monitor: Mutex<String>,
     /// Global shortcuts bound to the layout editor and overlay visibility.
@@ -265,6 +269,7 @@ pub fn run() {
                 preview: Mutex::new(None),
                 uploads: uploads.clone(),
                 live: Default::default(),
+                friend_check: Default::default(),
                 overlay_monitor: Mutex::new(String::new()),
                 shortcuts: Default::default(),
                 title_bar,
@@ -321,6 +326,27 @@ pub fn run() {
             commands::online_me,
             commands::online_set_display_name,
             commands::online_delete_data,
+            commands::online_recovery_code,
+            commands::online_restore,
+            commands::online_set_profile,
+            commands::online_laps,
+            commands::online_sessions,
+            commands::remove_online_lap,
+            commands::remove_online_session,
+            commands::friends_list,
+            commands::friends_invite,
+            commands::friends_cancel_invites,
+            commands::friends_accept,
+            commands::friends_remove,
+            commands::friends_rename,
+            commands::friend_sessions,
+            commands::friend_session,
+            commands::friend_records,
+            commands::friend_board,
+            commands::session_shares,
+            commands::share_session,
+            commands::sync_sharing,
+            commands::open_shared_page,
             commands::upload_laps,
             commands::lap_upload_states,
             commands::remove_lap_upload,
@@ -331,6 +357,7 @@ pub fn run() {
             commands::live_share_stop,
             commands::live_share_status,
             commands::live_share_open,
+            commands::live_share_set_friends,
             commands::car_liveries,
         ])
         .run(tauri::generate_context!())

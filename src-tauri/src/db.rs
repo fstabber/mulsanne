@@ -16,13 +16,13 @@ use crate::results::{FinishStatus, RaceResults, ResultEntry};
 
 pub type DbResult<T> = Result<T, String>;
 
-fn err<E: std::fmt::Display>(e: E) -> String {
+pub(crate) fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
 /// A `.VEH` name the server accepts as a livery key; anything else goes up as unknown
 /// rather than getting the lap rejected.
-fn livery_key(veh_file: String) -> String {
+pub(crate) fn livery_key(veh_file: String) -> String {
     let ok = veh_file.len() <= 64 && veh_file.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if ok {
         veh_file
@@ -323,6 +323,7 @@ impl Db {
         let conn = Connection::open(path).map_err(err)?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;").map_err(err)?;
         conn.execute_batch(SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::sharing::SCHEMA).map_err(err)?;
         // Columns added after their table; SCHEMA only creates missing tables.
         add_column(&conn, "sessions", "game_version", "INTEGER")?;
         add_column(&conn, "sessions", "veh_file", "TEXT NOT NULL DEFAULT ''")?;
@@ -331,7 +332,7 @@ impl Db {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 

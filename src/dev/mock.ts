@@ -2,9 +2,10 @@
 // be developed in a normal browser (`pnpm dev`, then open http://localhost:1420
 // or http://localhost:1420/#overlay; add ?nolive to simulate the game not running,
 // ?nolaps for a fresh install with nothing recorded, ?seen=0.6.0 to show the
-// changelog as if updating from that version, ?screenshot for website screenshots
+// introduction to friends as if updating from that version (add &intro=done for
+// the changelog), ?screenshot for website screenshots
 // (no demo labels), ?sharing to start with online features
-// on and live timing being shared, ?usageMinutes=30 to show the GitHub
+// on, friends, and live timing being shared, ?usageMinutes=30 to show the GitHub
 // star popup after the usage threshold, ?page=rankings to
 // open a page directly).
 // Generate fixtures first:
@@ -23,6 +24,8 @@ export async function install(inApp = false) {
   const params = new URLSearchParams(location.search);
   // ?page=overlays opens that page directly.
   if (params.has("page")) (await import("../companion/nav.svelte")).nav.page = params.get("page") as never;
+  // ?page=friend&friend=f1 opens a friend (with ?sharing).
+  if (params.has("friend")) (await import("../companion/nav.svelte")).nav.friendId = params.get("friend");
   // ?screenshot presents the demo as a real session at Le Mans, for website and
   // README screenshots: no "Demo data" labels and the game's own track name.
   let text = await res.text();
@@ -31,9 +34,10 @@ export async function install(inApp = false) {
   const fx = JSON.parse(text);
   const sharing = params.has("sharing") || inApp;
   let config: unknown = {
-    ...(sharing && { online: { enabled: true } }),
+    ...(sharing && { online: { enabled: true, friends: { sessions: "manual", records: true, live: true } } }),
     general: {
       ...(params.has("seen") && { lastSeenVersion: params.get("seen") }),
+      ...(params.get("intro") === "done" && { friendsIntroDone: true }),
       ...(params.has("usageMinutes") && { starPromptUsageMs: Number(params.get("usageMinutes")) * 60_000 }),
     },
   };
@@ -41,14 +45,83 @@ export async function install(inApp = false) {
   const noLive = params.has("nolive");
   if (params.has("nolaps")) Object.assign(fx, { sessions: [], laps: [], traces: {}, results: {}, personalBests: [], filters: { tracks: [], cars: [] } });
   let previewFrame = 0;
-  let onlineMe: { id: string; displayName: string | null; createdAt: number } | null = sharing
-    ? { id: "mock-user", displayName: "Late_Apex_4821", createdAt: Math.floor(Date.now() / 1000) }
-    : null;
+  const now = () => Math.floor(Date.now() / 1000);
+  const day = 86_400;
+  type Me = { id: string; displayName: string | null; createdAt: number; profileId: string | null };
+  let onlineMe: Me | null = sharing ? { id: "mock-user", displayName: "Late_Apex_4821", createdAt: now(), profileId: null } : null;
+  const needMe = () => {
+    if (!onlineMe) throw "Online features are not set up on this PC";
+    return onlineMe;
+  };
+  // Friends share the fixture session and variations of the personal bests.
+  const friend = (id: string, name: string | null, live: string | null = null) => ({
+    id, name, nickname: null as string | null, sessions: 3, records: fx.personalBests.length + (id === "f1" ? 2 : 1), live,
+  });
+  let friends = sharing
+    ? [friend("f1", "Misty_Hairpin_2207", "3f2a9c4e1b7d4f0a8e6c2d1b9a7f5e3c"), friend("f2", "T. Kristensen"), { ...friend("f3", null), sessions: 0, records: 0 }]
+    : [];
+  let openInvites = 0;
+  const FRIEND_CARS: Record<string, [string, string]> = {
+    f1: ["50_26_FERR45066807", "Ferrari 499P"],
+    f2: ["7_26_TOYOT18793560", "Toyota TR010 Hybrid"],
+  };
+  const FRIEND_TRACKS: Record<string, [string, string, string, string, number][]> = {
+    f1: [
+      ["Circuit de Spa-Francorchamps", "Ferrari 499P", "Hypercar", "50_26_FERR45066807", 122.918],
+      ["Autodromo Nazionale Monza", "Oreca 07 Gibson", "LMP2", "24_26_NIEL37A85D27", 99.204],
+    ],
+    f2: [["Autodromo Nazionale Monza", "Toyota TR010 Hybrid", "Hypercar", "7_26_TOYOT18793560", 95.871]],
+  };
+  const friendRecords = (id: string) => {
+    if (!FRIEND_CARS[id]) return [];
+    const record = (track: string, car: string, carClass: string, vehFile: string, t: number, daysAgo: number) =>
+      ({ track, car, carClass, vehFile, lapTime: t, s1: t * 0.3, s2: t * 0.4, s3: t * 0.3, recordedAt: now() - daysAgo * day });
+    const [vehFile, car] = FRIEND_CARS[id];
+    return [
+      ...fx.personalBests.map((b: any) => record(b.track, car, b.carClass, vehFile, b.lapTime * (id === "f1" ? 0.996 : 1.007), 3)),
+      ...FRIEND_TRACKS[id].map(([track, c, cls, veh, t], i) => record(track, c, cls, veh, t, 9 + i * 6)),
+    ];
+  };
+  /** The fixture laps, scaled to the session's best. */
+  const friendLaps = (bestLap: number) => {
+    const k = bestLap / Math.min(...fx.laps.map((l: any) => l.lapTime));
+    return [...fx.laps]
+      .sort((a: any, b: any) => a.lapNumber - b.lapNumber)
+      .map((l: any) => ({ number: l.lapNumber, lapTime: l.lapTime * k, s1: l.s1 && l.s1 * k, s2: l.s2 && l.s2 * k, s3: l.s3 && l.s3 * k, valid: l.valid, outLap: l.outLap, inLap: l.inLap }));
+  };
+  const summary = (s: any, over = {}) => ({
+    track: s.track, sessionType: s.sessionType, car: s.car, carClass: s.carClass, vehFile: s.vehFile, startedAt: s.startedAt,
+    position: s.position ?? null, classPosition: s.classPosition ?? null, cars: s.position ? 22 : null, lapCount: s.lapCount, bestLap: s.bestLap, ...over,
+  });
+  const friendSessions = (id: string) => {
+    if (!FRIEND_CARS[id] || !fx.sessions.length) return [];
+    const [vehFile, car] = FRIEND_CARS[id];
+    const [track, car2, carClass, veh2, bestLap] = FRIEND_TRACKS[id][0];
+    const drive = (over: object) => summary(fx.sessions[0], { position: null, classPosition: null, cars: null, ...over });
+    return [
+      drive({ vehFile, car, carClass: "Hypercar", sessionType: "Race", position: id === "f1" ? 2 : 7, classPosition: id === "f1" ? 2 : 5, cars: 22, startedAt: now() - day }),
+      drive({ vehFile, car, carClass: "Hypercar", sessionType: "Qualifying", startedAt: now() - day - 2400 }),
+      drive({ track, vehFile: veh2, car: car2, carClass, bestLap, sessionType: "Practice", startedAt: now() - 6 * day }),
+    ].map((session, i) => ({ id: `${id}-s${i}`, session }));
+  };
+  const shares = new Map<number, any>();
+  const onlineLaps = () => [
+    ...[...uploadStates.values()].filter((u) => u.remoteId).map((u) => {
+      const l = fx.laps.find((x: any) => x.id === u.lapId) ?? fx.personalBests.find((b: any) => b.lapId === u.lapId);
+      return { id: u.remoteId, track: l.track, car: l.car, carClass: l.carClass, sessionType: "Race", lapTime: l.lapTime, anonymous: false, status: "ranked", hasTrace: true, recordedAt: l.recordedAt };
+    }),
+    ...orphans,
+  ];
+  // Uploaded once; the session is no longer on this PC.
+  let orphans = sharing
+    ? [{ id: "orphan-1", track: "Autodromo Nazionale Monza", car: "Oreca 07 Gibson", carClass: "LMP2", sessionType: "Practice", lapTime: 101.482, anonymous: true, status: "ranked", hasTrace: false, recordedAt: now() - 40 * day }]
+    : [];
   const newShare = () => ({
     id: "3f2a9c4e1b7d4f0a8e6c2d1b9a7f5e3c",
     url: "https://mulsanne.xyz/live#3f2a9c4e1b7d4f0a8e6c2d1b9a7f5e3c",
     expiresAt: Math.floor(Date.now() / 1000) + 26 * 3600,
     viewers: 3,
+    friends: (config as any)?.online?.friends?.live ?? false,
     error: null,
     ended: false,
   });
@@ -124,19 +197,108 @@ export async function install(inApp = false) {
           return { races, fetchedAt: Date.now() };
         }
         case "online_register":
-          onlineMe ??= { id: "mock-user", displayName: args.displayName ?? null, createdAt: Math.floor(Date.now() / 1000) };
-          return onlineMe;
+          onlineMe ??= { id: "mock-user", displayName: args.displayName ?? null, createdAt: now(), profileId: null };
+          return { ...onlineMe };
+        case "online_restore":
+          if (args.code.replace(/[^a-z0-9]/gi, "").length !== 55) throw "That isn't a complete recovery code";
+          onlineMe = { id: "mock-user", displayName: "Late_Apex_4821", createdAt: now(), profileId: null };
+          return { ...onlineMe };
         case "online_me":
-          if (!onlineMe) throw "Online features are not set up on this PC";
-          return onlineMe;
+          return onlineMe && { ...onlineMe };
         case "online_set_display_name":
-          if (!onlineMe) throw "Online features are not set up on this PC";
-          onlineMe.displayName = args.displayName?.trim() || null;
-          return onlineMe;
+          needMe().displayName = args.displayName?.trim() || null;
+          return { ...onlineMe };
+        case "online_set_profile":
+          if (args.enabled && !needMe().displayName) throw "A public profile needs a display name; set one first";
+          needMe().profileId = args.enabled ? "9d1c7a52e0b84f6f8a3b5c1d2e4f6a70" : null;
+          return { ...onlineMe };
+        case "online_recovery_code":
+          needMe();
+          return "7K3QX-M9TVB-2HRWD-5NPEA-8YJ4S-C6G1Z-QFXK7-3VB9T-M2HWR-D5NPE-A8YJ4";
         case "online_delete_data":
           onlineMe = null;
+          friends = [];
+          openInvites = 0;
+          orphans = [];
           uploadStates.clear();
+          shares.clear();
           emit("lap-uploads-changed", null);
+          emit("session-shares-changed", null);
+          return;
+        case "online_laps":
+          return { laps: onlineLaps(), total: onlineLaps().length };
+        case "online_sessions":
+          return [...shares.values()].filter((s) => s.status === "shared").map((s) => ({
+            id: `share-${s.sessionId}`, friends: s.friends, linkId: s.link ? "mock" : null, expiresAt: s.expiresAt,
+            session: summary(fx.sessions.find((x: any) => x.id === s.sessionId)),
+          }));
+        case "remove_online_lap":
+          orphans = orphans.filter((l) => l.id !== args.remoteId);
+          for (const [id, u] of uploadStates) if (u.remoteId === args.remoteId) uploadStates.delete(id);
+          emit("lap-uploads-changed", null);
+          return;
+        case "remove_online_session":
+          shares.delete(Number(args.remoteId.replace("share-", "")));
+          emit("session-shares-changed", null);
+          return;
+        case "session_shares":
+          return [...shares.values()];
+        case "share_session": {
+          const { sessionId, friends, link } = args;
+          if (!friends && !link) shares.delete(sessionId);
+          else {
+            const url = "https://mulsanne.xyz/session#b41f0c9e7d2a4e58a6c3f1d09b7e2a64";
+            shares.set(sessionId, { sessionId, friends, link, url: link ? url : null, status: "shared", expiresAt: now() + 90 * day, error: null });
+          }
+          emit("session-shares-changed", null);
+          return;
+        }
+        case "delete_session":
+          fx.sessions = fx.sessions.filter((s: any) => s.id !== args.sessionId);
+          shares.delete(args.sessionId);
+          return;
+        case "delete_lap":
+          fx.laps = fx.laps.filter((l: any) => l.id !== args.lapId);
+          uploadStates.delete(args.lapId);
+          emit("lap-uploads-changed", null);
+          return;
+        case "friends_list":
+          needMe();
+          return { friends: structuredClone(friends), openInvites };
+        case "friends_invite":
+          openInvites++;
+          return { url: "https://mulsanne.xyz/friend#Vt3kq8ZrN1xWm5LbYc0dHg", expiresAt: now() + 7 * day };
+        case "friends_cancel_invites":
+          openInvites = 0;
+          return;
+        case "friends_accept": {
+          if (!/#[\w-]{22}$/.test(args.invite.trim())) throw "That isn't a friend invite. Paste the whole link you were sent.";
+          const added = friend("f2", "T. Kristensen");
+          friends = [...friends.filter((f) => f.id !== added.id), added];
+          return added;
+        }
+        case "friends_remove":
+          friends = friends.filter((f) => f.id !== args.id);
+          return;
+        case "friends_rename":
+          friends = friends.map((f) => (f.id === args.id ? { ...f, nickname: args.name } : f));
+          return;
+        case "friend_sessions":
+          return friendSessions(args.id);
+        case "friend_session": {
+          const session = friendSessions(args.id).find((s) => s.id === args.sessionId)!.session;
+          return { session, laps: friendLaps(session.bestLap) };
+        }
+        case "friend_records":
+          return friendRecords(args.id);
+        case "friend_board":
+          return friends.flatMap((f) =>
+            friendRecords(f.id)
+              .filter((r: any) => r.track === args.track && r.carClass === args.carClass)
+              .map((r: any) => ({ ...r, friend: f.id, name: f.name })),
+          );
+        case "open_shared_page":
+          window.open(`https://mulsanne.xyz/${args.kind}#${args.id}`, "_blank", "noopener,noreferrer");
           return;
         case "upload_laps": {
           const ids: number[] = args.lapIds.filter((id: number) => !uploadStates.has(id));
@@ -162,6 +324,12 @@ export async function install(inApp = false) {
           return;
         case "live_share_status":
           return share;
+        case "live_share_set_friends":
+          if (share) {
+            share = { ...share, friends: args.friends };
+            emit("live-share-changed", share);
+          }
+          return;
         case "live_share_open":
           if (share) window.open(share.url, "_blank", "noopener,noreferrer");
           return;
@@ -235,7 +403,7 @@ export async function install(inApp = false) {
               vehFile, sessionType: i % 2 ? "Race" : "Practice",
               gameVersion: i < 5 ? 1124 : 1123,
               hasTrace: i !== 2,
-              lapTime: t, s1: t * 0.3, s2: t * 0.4, s3: t * 0.3, recordedAt: Math.floor(Date.now() / 1000) - i * 86400,
+              lapTime: t, s1: t * 0.3, s2: t * 0.4, s3: t * 0.3, recordedAt: now() - i * day, profile: i === 2 ? "9d1c7a52e0b84f6f8a3b5c1d2e4f6a71" : null,
             };
           });
           const mine = pb && uploadStates.get(pb.lapId)?.remoteId;

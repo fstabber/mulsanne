@@ -2,7 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import changelog from "../../CHANGELOG.md?raw";
-import { compareVersions, parseChangelog, type ChangelogRelease } from "./changelog";
+import { afterUpdate, compareVersions, parseChangelog, type ChangelogRelease } from "./changelog";
 import { config, saveConfig } from "./config.svelte";
 import { api } from "./api";
 
@@ -20,6 +20,8 @@ export const updater = $state({
   /** Releases since the version the user last saw, newest first. */
   changelog: [] as ChangelogRelease[],
   changelogOpen: false,
+  /** The one-time introduction to friends (rendered by FriendsIntro). */
+  friendsIntroOpen: false,
 });
 
 let pending: Update | null = null;
@@ -91,8 +93,11 @@ export async function initUpdater() {
   // Include every release since the last one the user saw, in case they skipped updates.
   updater.changelog = parseChangelog(changelog, updater.version, general.lastSeenVersion);
   if (general.lastSeenVersion !== updater.version) {
-    updater.changelogOpen = general.showChangelog && updater.changelog.length > 0;
+    const show = afterUpdate(general, updater.changelog.length > 0);
+    updater.friendsIntroOpen = show === "friends";
+    updater.changelogOpen = show === "changelog";
     general.lastSeenVersion = updater.version;
+    general.friendsIntroDone = true;
     saveConfig();
   }
   await checkForUpdate();

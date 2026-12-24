@@ -60,6 +60,20 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /**
+ * What opens on the first start of a new version. People who used Mulsanne before it had
+ * friends get the introduction to them once, which links to the changelog, instead of two
+ * dialogs in a row.
+ */
+export function afterUpdate(
+  general: { showChangelog: boolean; lastSeenVersion: string; friendsIntroDone: boolean },
+  hasChangelog: boolean,
+): "friends" | "changelog" | null {
+  if (!general.showChangelog) return null;
+  if (general.lastSeenVersion && !general.friendsIntroDone) return "friends";
+  return hasChangelog ? "changelog" : null;
+}
+
+/**
  * Read releases from release-please's generated changelog, newest first: the installed
  * `version` plus every older release newer than `since` (the version the user last saw).
  * Without `since`, or when it isn't older than `version`, only the installed release is returned.

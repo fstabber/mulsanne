@@ -5,12 +5,15 @@
   import { classLabel, dateTime, lapTime } from "../../lib/format";
   import type { Filters, LapRecord, ResultEntry, SessionSummary } from "../../lib/types";
   import { config } from "../../lib/config.svelte";
-  import { confirm } from "../../lib/confirm.svelte";
+  import { confirmWithOption } from "../../lib/confirm.svelte";
+  import { ensureIdentity } from "../../lib/identity.svelte";
+  import { activeShare, shares } from "../../lib/shares.svelte";
   import { uploadable, uploads } from "../../lib/uploads.svelte";
   import CarRender from "../../lib/CarRender.svelte";
   import TrackHero from "../../lib/TrackHero.svelte";
   import LapTable from "../components/LapTable.svelte";
   import ResultsTable from "../components/ResultsTable.svelte";
+  import ShareDialog from "../components/ShareDialog.svelte";
   import { nav } from "../nav.svelte";
 
   let filters = $state<Filters>({ tracks: [], cars: [] });
@@ -56,16 +59,27 @@
     else selected = [...selected, l.id].slice(-2);
   }
 
+  /** The server's copies outlive the local ones unless they're removed along with them. */
+  const OFFLINE_NOTE = "Online features are off, so this happens when you next turn them on.";
+  const removalNote = (online: boolean) => (online && !config.value.online.enabled ? OFFLINE_NOTE : undefined);
+
   async function deleteSession() {
     if (!current) return;
-    const ok = await confirm({
+    const ranked = laps.filter((l) => uploads.byLap[l.id]?.remoteId).length;
+    const online = [
+      ranked && `remove its ${ranked === 1 ? "lap" : `${ranked} laps`} from the rankings`,
+      activeShare(current.id) && "stop sharing it",
+    ].filter(Boolean);
+    const { ok, option } = await confirmWithOption({
       title: "Delete this session?",
       message: `${current.track} · ${current.car}. All ${current.lapCount} laps and their telemetry${current.results ? ", and the race results," : ""} will be removed from this PC. This can't be undone.`,
+      option: online.length ? `Also ${online.join(" and ")}` : undefined,
+      note: removalNote(online.length > 0),
       confirmLabel: "Delete session",
       danger: true,
     });
     if (!ok) return;
-    await api.deleteSession(current.id);
+    await api.deleteSession(current.id, option);
     nav.sessionId = null;
     await loadSessions();
   }
@@ -73,9 +87,15 @@
   const fromGame = $derived(current?.source === "lmu");
   const toUpload = $derived(fromGame ? laps.filter((l) => uploadable(l) && !uploads.byLap[l.id]) : []);
   let uploadNote = $state("");
+  let sharing = $state(false);
+  const share = $derived(current ? activeShare(current.id) : null);
+  const audience = $derived(
+    share ? [share.friends && "your friends", share.link && "anyone with the link"].filter(Boolean).join(" and ") : "",
+  );
 
   async function uploadSession() {
     uploadNote = "";
+    if (!(await ensureIdentity())) return;
     try {
       const queued = await api.uploadLaps(toUpload.map((l) => l.id));
       if (queued === 0) uploadNote = "No laps in this session can be uploaded.";
@@ -85,15 +105,17 @@
   }
 
   async function deleteLap(l: LapRecord) {
-    const ok = await confirm({
+    const online = !!uploads.byLap[l.id]?.remoteId;
+    const { ok, option } = await confirmWithOption({
       title: `Delete lap ${l.lapNumber}?`,
       message: `The ${lapTime(l.lapTime)} lap and its telemetry will be removed from this PC. This can't be undone.`,
-      note: uploads.byLap[l.id]?.remoteId ? "It stays on the online rankings; remove it there first if you want it gone." : undefined,
+      option: online ? "Also remove it from the rankings" : undefined,
+      note: removalNote(online),
       confirmLabel: "Delete lap",
       danger: true,
     });
     if (!ok) return;
-    await api.deleteLap(l.id);
+    await api.deleteLap(l.id, option);
     await loadLaps(nav.sessionId);
     await loadSessions();
   }
@@ -161,6 +183,11 @@
           <div class="text-sm text-faint">
             {dateTime(current.startedAt)}{current.gameVersion ? ` · game version ${current.gameVersion}` : ""}
           </div>
+          {#if audience}
+            <div class="mt-1 text-sm text-accent-hi">Shared with {audience}</div>
+          {:else if shares.bySession[current.id]?.status === "queued"}
+            <div class="mt-1 text-sm text-muted">Goes to your friends once you've finished driving</div>
+          {/if}
         </TrackHero>
       </div>
       {#if results.length}
@@ -183,6 +210,9 @@
               {toUpload.length ? `Upload ${toUpload.length} lap${toUpload.length === 1 ? "" : "s"}` : "Nothing to upload"}
             </button>
           {/if}
+          {#if fromGame && laps.length}
+            <button class="btn" onclick={() => (sharing = true)}>Share…</button>
+          {/if}
           <button class="btn hover:text-bad" onclick={deleteSession}>Delete session</button>
         </div>
       </div>
@@ -199,3 +229,7 @@
     {/if}
   </section>
 </div>
+
+{#if current}
+  <ShareDialog session={current} open={sharing} onclose={() => (sharing = false)} />
+{/if}
