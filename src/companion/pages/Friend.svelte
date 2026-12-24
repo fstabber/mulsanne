@@ -26,6 +26,8 @@
   let records = $state<FriendRecord[]>([]);
   let own = $state<PersonalBest[]>([]);
   let loading = $state(false);
+  /** `sessions` and `records` are this friend's, so newer than the counts in the list. */
+  let loaded = $state(false);
   let error = $state("");
   /** The open session, and its laps once they're there. */
   let openId = $state<string | null>(null);
@@ -45,13 +47,14 @@
     records = [];
     openId = null;
     renaming = false;
+    loaded = false;
     error = "";
     if (!id) return;
     loading = true;
     try {
       const [s, r, mine] = await Promise.all([api.friendSessions(id), api.friendRecords(id), api.personalBests()]);
       // Another friend may have been opened meanwhile.
-      if (id === currentId) [sessions, records, own] = [s, r, mine];
+      if (id === currentId) [sessions, records, own, loaded] = [s, r, mine, true];
     } catch (e) {
       if (id === currentId) error = String(e);
     } finally {
@@ -130,7 +133,7 @@
             <h1 class="-mb-1 truncate pb-1.5 page-title normal-case!">{friendLabel(current)}</h1>
             <p class="mt-1 truncate text-sm text-soft">
               {#if current.live}<span class="font-semibold text-bad">Live now</span>
-              {:else}{plural(current.sessions, "session")} · {plural(current.records, "record")}{/if}
+              {:else}{plural(loaded ? sessions.length : current.sessions, "session")} · {plural(loaded ? records.length : current.records, "record")}{/if}
               {#if current.nickname}<span class="text-muted">· goes by {current.name ?? "Anonymous"}</span>{/if}
             </p>
           </div>
